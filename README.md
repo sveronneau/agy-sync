@@ -1,6 +1,17 @@
+```markdown
 # Antigravity (`agy`) Cross-Machine Sync Runbook
 
 Synchronize your Antigravity (`agy`) conversation history, `brain` artifacts, knowledge base, annotations, custom skills, workflows, and global rules across **Windows** and **macOS** machines using a private GitHub repository (`antigravity-sync`).
+
+---
+
+## Quick-Start TL;DR
+
+1. **Create the private data repo (Primary Machine):** Initialize Git inside `~/.gemini/antigravity`, apply the allowlist `.gitignore` (tracking `conversations/`, `brain/`, `knowledge/`, `annotations/`, `skills/`, `rules/`, `global_workflows/`, and a hardlinked `GEMINI.md`), and push to a private `antigravity-sync` repo via `gh repo create`.
+2. **Clone onto secondary machines:** Fetch `origin/main` into `~/.gemini/antigravity` on your second Mac or Windows PC (`git checkout -f -B main origin/main`) and re-link `GEMINI.md`.
+3. **Install the `agy-pull` / `agy-push` / `agy-sync` wrappers:** Add the shell functions to your PowerShell profile and `~/.zshrc` so every sync checks that Antigravity (UI, IDE, or CLI) is closed first and prompts before pushing any `.db` file over **95 MB**.
+4. **Daily rhythm:** Run `agy-pull` before opening Antigravity, and `agy-push` (or `agy-sync`) after closing it completely.
+5. **Cross-OS caveat (`Mac ↔ PC`):** Chat history syncs across OSes, but a session's shell working directory stays locked to the OS where it started—when switching between macOS and Windows on a coding project, open a new workspace in the local project folder and reference `conversation://<id>` in a fresh chat.
 
 ---
 
@@ -29,6 +40,16 @@ flowchart LR
     AG1 <-->|"agy-push / agy-pull"| REPO
     REPO <-->|"agy-pull / agy-push"| AG2
 ```
+
+> **⚠️ Important Warning — Moving Between macOS and Windows (`Mac ↔ PC`):**
+> Syncing `antigravity-sync` brings your full chat history, `brain` artifacts, and skills to the other OS, **but each chat session's workspace and shell working directory remain permanently bound to the OS path where it started** (e.g., `/Users/<user>/Documents/my-project` vs. `C:\Users\<user>\Documents\my-project`).
+>
+> When switching from macOS to Windows (or vice versa) on an active coding project, terminal commands inside the old synced chat will fail (`no such directory`) before the shell can launch. To continue working:
+> 1. **Clone or bring your project code** onto the new OS.
+> 2. **Open a new Antigravity project/workspace** pointed at that local OS folder.
+> 3. **Start a new chat** in that workspace and reference your previous synced session (`conversation://<session-id>`) to pull its context forward.
+>
+> See **[Cross-OS Project & Chat Handoff (macOS ↔ Windows)](#cross-os-project--chat-handoff-macos--windows)** below for the full step-by-step workflow.
 
 ### What Syncs vs. What Stays Local
 
@@ -448,7 +469,62 @@ sequenceDiagram
 * **Before launching Antigravity:** Run `agy-pull` so SQLite reads the latest sessions from GitHub.
 * **After closing Antigravity:** Quit the Antigravity UI/CLI completely (ensuring SQLite flushes `.db-wal` into `.db`), then run `agy-push` or `agy-sync`.
 
-### Resolving Binary `.db` Merge Conflicts
+---
+
+## Cross-OS Project & Chat Handoff (macOS ↔ Windows)
+
+### 1. Why a New Project & Chat Are Needed Across Operating Systems
+* An Antigravity chat's workspace and shell working directory are permanently bound to the filesystem path of the OS where the chat was created (for example, `/Users/<username>/Documents/my-app` on macOS vs. `C:\Users\<username>\Documents\my-app` on Windows).
+* When you sync that conversation to the opposite OS and try to continue in the same thread, direct file reads/edits using explicit paths may still work, **but all terminal commands fail before the shell can launch (`no such directory`)** because the saved working directory does not exist on the new OS.
+
+```mermaid
+flowchart LR
+    OLD["Old Synced Chat<br/>(Bound to /Users/you/project)"]
+    CLONE["1. Clone / Copy Project Repo<br/>to Local OS Path (C:\\Users\\you\\project)"]
+    PROJ["2. Open New Antigravity Project<br/>Pointed at Local OS Path"]
+    NEW["3. Start New Chat & Reference<br/>conversation://&lt;old-session-id&gt;"]
+
+    OLD -. "Terminal fails:<br/>no such directory" .- CLONE
+    CLONE --> PROJ --> NEW
+```
+
+### 2. Reinitiating the Local Environment on the New OS
+1. **Clone (or pull) your project repository** onto the new machine:
+   * **Windows (PowerShell):**
+     ```powershell
+     cd "$env:USERPROFILE\Documents"
+     git clone [https://github.com/](https://github.com/)<your-username>/<your-project>.git
+     ```
+   * **macOS (Terminal):**
+     ```zsh
+     cd "$HOME/Documents"
+     git clone [https://github.com/](https://github.com/)<your-username>/<your-project>.git
+     ```
+2. **Open a new Antigravity project/workspace** pointed at that local folder (`C:\Users\<username>\Documents\<your-project>` on Windows or `/Users/<username>/Documents/<your-project>` on macOS) so terminal commands inherit a valid OS working directory.
+3. **Recreate local runtime environments & secrets** (which are excluded from Git):
+   * Recreate virtual environments (e.g., on Windows use `py -3 -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`; on macOS use `python3 -m venv .venv` and `./.venv/bin/pip install -r requirements.txt`).
+   * Copy or recreate `.env` API keys and warm up any local model caches.
+
+### 3. Reinitiating the Chat Session (Context Handoff Prompt)
+Open a **new chat** inside the new OS workspace and paste a short handoff prompt containing three items:
+1. **Conversation reference (`conversation://<uuid>`):** Grab the UUID filename from `~/.gemini/antigravity/conversations/` (or mention the previous chat in `@`) so the agent pulls in your prior history and decisions.
+2. **Current local file state:** List any recently modified or uncommitted files you brought over.
+3. **Immediate next actions:** State the environment setup, test suite, or local server command to run first.
+
+**Example Handoff Prompt:**
+> Continuing work from `conversation://fb6b1f7e-fb9c-4949-8d8d-c4f6256d5c1e` in this new Windows workspace (`C:\Users\<user>\Documents\<your-project>`).
+>
+> **Current state:** All latest changes are cloned locally (including updates to `app/static/index.html`, `app/static/style.css`, `app/static/app.js`, `run.py`, and `app/main.py`).
+>
+> **Next steps:**
+> 1. Create `.venv` and install `requirements.txt`.
+> 2. Run the test suite to verify everything passes on Windows.
+> 3. Start `run.py` locally so I can preview at `http://localhost:8000`.
+
+---
+
+## Resolving Binary `.db` Merge Conflicts
+
 If you accidentally run Antigravity on two machines before pulling, Git cannot auto-merge binary SQLite files. Pick which machine's version of the conflicted conversation you want to keep (`--ours` keeps your current machine; `--theirs` keeps GitHub's version) and complete the rebase:
 
 ```bash
@@ -456,4 +532,6 @@ git -C ~/.gemini/antigravity checkout --ours conversations/<conflicted-file>.db
 git -C ~/.gemini/antigravity add -A
 git -C ~/.gemini/antigravity rebase --continue
 agy-push
+```
+
 ```
